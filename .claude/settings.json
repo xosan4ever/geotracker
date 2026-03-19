@@ -1,0 +1,11 @@
+{
+  "plansDirectory": "./docs/plans",
+  "enableAllProjectMcpServers": true,
+  "permissions": {
+    "allow": ["Bash(npm:*)", "Bash(git:*)", "Edit(src/**)"],
+    "deny": ["Read(.env*)"]
+  },
+  "env": {
+    "ENABLE_TOOL_SEARCH": "auto:5"
+  }
+}

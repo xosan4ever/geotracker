@@ -4,6 +4,7 @@ const PLATFORMS = [
   { id: "chatgpt",    label: "ChatGPT",    color: "#10a37f", bg: "rgba(16,163,127,0.08)",  icon: "✦" },
   { id: "perplexity", label: "Perplexity", color: "#7c5cdb", bg: "rgba(124,92,219,0.08)", icon: "◈" },
   { id: "gemini",     label: "Gemini",     color: "#4285f4", bg: "rgba(66,133,244,0.08)",  icon: "◆" },
+  { id: "yandex",     label: "YandexGPT",  color: "#fc3f1d", bg: "rgba(252,63,29,0.08)",   icon: "Я" },
 ];
 
 const DEMO_SITES   = ["semrush.com", "ahrefs.com", "moz.com"];
@@ -50,9 +51,11 @@ function siteSummary(site, queries, data) {
 }
 
 export default function App() {
-  const [sites,      setSites]      = useState(DEMO_SITES);
+  const [sites,      setSites]      = useState([]);
   const [siteInput,  setSiteInput]  = useState("");
-  const [queries,    setQueries]    = useState(DEMO_QUERIES);
+  const [brands,     setBrands]     = useState([]);
+  const [brandInput, setBrandInput] = useState("");
+  const [queries,    setQueries]    = useState([]);
   const [queryInput, setQueryInput] = useState("");
   const [results,    setResults]    = useState(null);
   const [loading,    setLoading]    = useState(false);
@@ -61,6 +64,7 @@ export default function App() {
   const [history,    setHistory]    = useState([]);
   const [histIdx,    setHistIdx]    = useState(null);
   const [progress,   setProgress]   = useState(null);
+  const [activePlatforms, setActivePlatforms] = useState([]);
 
   const displayed = histIdx !== null ? history[histIdx] : results;
 
@@ -69,17 +73,22 @@ export default function App() {
     if (s && !sites.includes(s)) setSites(p => [...p, s]);
     setSiteInput("");
   };
+  const addBrand = () => {
+    const b = brandInput.trim();
+    if (b && !brands.includes(b)) setBrands(p => [...p, b]);
+    setBrandInput("");
+  };
   const addQuery = () => {
     const q = queryInput.trim();
     if (q && !queries.includes(q)) setQueries(p => [...p, q]);
     setQueryInput("");
   };
 
-  const executeCheck = async (checkSites, checkQueries) => {
+  const executeCheck = async (checkSites, checkBrands, checkQueries) => {
     const resp = await fetch("/api/check", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sites: checkSites, queries: checkQueries }),
+      body: JSON.stringify({ sites: checkSites, brands: checkBrands, queries: checkQueries, platforms: activePlatforms }),
     });
     if (!resp.ok) {
       const msg = await resp.text();
@@ -93,7 +102,8 @@ export default function App() {
     let buffer = "";
     let firstResult = true;
     let count = 0;
-    const total = PLATFORMS.length * checkQueries.length * checkSites.length;
+    const allEntities = [...checkSites, ...checkBrands];
+    const total = activePlatforms.length * checkQueries.length * allEntities.length;
     const accumulated = {};
 
     try {
@@ -115,24 +125,28 @@ export default function App() {
               if (!accumulated[site]) accumulated[site] = {};
               if (!accumulated[site][query]) accumulated[site][query] = {};
               accumulated[site][query][platform] = data;
-              setResults({ data: structuredClone(accumulated), ts: null, sites: checkSites, queries: checkQueries });
+              setResults({ data: structuredClone(accumulated), ts: null, sites: checkSites, brands: checkBrands, queries: checkQueries });
               if (firstResult) { setActiveTab("results"); firstResult = false; }
               count++;
               setProgress({ count, total, platform, site, query });
             }
 
             if (eventType === "error") {
+              const { platform, query, site, message } = payload;
+              if (site && query) {
+                if (!accumulated[site]) accumulated[site] = {};
+                if (!accumulated[site][query]) accumulated[site][query] = {};
+                accumulated[site][query][platform] = { error: true, message, mentioned: false, position: null, snippet: null, freq: null };
+                setResults({ data: structuredClone(accumulated), ts: null, sites: checkSites, brands: checkBrands, queries: checkQueries });
+                if (firstResult) { setActiveTab("results"); firstResult = false; }
+              }
               count++;
-              setProgress({ count, total,
-                platform: payload.platform,
-                site: payload.site ?? "—",
-                query: payload.query ?? "—" });
-              console.warn("Check error:", payload.message);
+              setProgress({ count, total, platform, site: site ?? "—", query: query ?? "—" });
             }
 
             if (eventType === "done") {
               const ts = new Date().toLocaleString("ru");
-              const snap = { data: structuredClone(accumulated), ts, sites: [...checkSites], queries: [...checkQueries] };
+              const snap = { data: structuredClone(accumulated), ts, sites: [...checkSites], brands: [...checkBrands], queries: [...checkQueries] };
               setResults(snap);
               setHistory(h => [snap, ...h].slice(0, 10));
               setLoading(false);
@@ -149,16 +163,17 @@ export default function App() {
   };
 
   const runCheck = async () => {
-    if (!sites.length || !queries.length) return;
+    if ((!sites.length && !brands.length) || !queries.length) return;
     setLoading(true); setResults(null); setHistIdx(null); setExpanded(null); setProgress(null);
-    await executeCheck(sites, queries);
+    await executeCheck(sites, brands, queries);
   };
 
   const rerunCheck = async (h) => {
     setSites([...h.sites]);
+    setBrands([...(h.brands || [])]);
     setQueries([...h.queries]);
     setLoading(true); setResults(null); setHistIdx(null); setExpanded(null); setProgress(null);
-    await executeCheck(h.sites, h.queries);
+    await executeCheck(h.sites, h.brands || [], h.queries);
   };
 
   const css = `
@@ -195,6 +210,9 @@ export default function App() {
     .mono{font-family:'JetBrains Mono',monospace;font-size:12px}
     .hbtn{padding:10px 14px;border-radius:8px;cursor:pointer;background:none;border:0.5px solid transparent;text-align:left;width:100%;font-family:inherit;color:var(--color-text-primary);transition:all .15s}
     .hbtn:hover{background:var(--color-background-secondary)}
+    .ai-resp{background:var(--color-background-tertiary);border:0.5px solid var(--color-border-tertiary);border-radius:8px;padding:10px 14px;font-size:12px;color:var(--color-text-secondary);white-space:pre-wrap;word-break:break-word;line-height:1.6;max-height:260px;overflow-y:auto;font-family:'JetBrains Mono',monospace}
+    .ai-details summary{font-size:11px;color:var(--color-text-tertiary);cursor:pointer;letter-spacing:.04em;text-transform:uppercase;margin-bottom:8px;user-select:none}
+    .ai-details summary:hover{color:var(--color-text-secondary)}
     .hbtn.active{background:var(--color-background-info);border-color:var(--color-border-info)}
     .rerun{background:none;border:0.5px solid var(--color-border-tertiary);color:var(--color-text-secondary);padding:5px 12px;border-radius:7px;font-size:12px;cursor:pointer;font-family:inherit;transition:all .15s;display:flex;align-items:center;gap:5px;white-space:nowrap}
     .rerun:hover{background:var(--color-background-info);border-color:var(--color-border-info);color:var(--color-text-info)}
@@ -225,7 +243,7 @@ export default function App() {
 
         {activeTab === "setup" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16 }}>
               <div className="card">
                 <div style={{ fontSize: 11, letterSpacing: ".08em", textTransform: "uppercase", color: "var(--color-text-tertiary)", marginBottom: 14 }}>Сайты для отслеживания</div>
                 <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
@@ -235,6 +253,17 @@ export default function App() {
                 </div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {sites.map(s => <div key={s} className="tag">{s}<button onClick={() => setSites(p => p.filter(x => x !== s))}>×</button></div>)}
+                </div>
+              </div>
+              <div className="card">
+                <div style={{ fontSize: 11, letterSpacing: ".08em", textTransform: "uppercase", color: "var(--color-text-tertiary)", marginBottom: 14 }}>Бренды для отслеживания</div>
+                <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+                  <input className="tin" style={{ flex: 1 }} placeholder="Название бренда" value={brandInput}
+                    onChange={e => setBrandInput(e.target.value)} onKeyDown={e => e.key === "Enter" && addBrand()} />
+                  <button className="add" onClick={addBrand}>+ Добавить</button>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {brands.map(b => <div key={b} className="tag">{b}<button onClick={() => setBrands(p => p.filter(x => x !== b))}>×</button></div>)}
                 </div>
               </div>
               <div className="card">
@@ -282,12 +311,16 @@ export default function App() {
                 <div>
                   <div style={{ fontSize: 12, color: "var(--color-text-secondary)", marginBottom: 8 }}>AI-платформы</div>
                   <div style={{ display: "flex", gap: 8 }}>
-                    {PLATFORMS.map(p => (
-                      <div key={p.id} style={{ display: "flex", alignItems: "center", gap: 7, background: p.bg, border: `1px solid ${p.color}40`, borderRadius: 8, padding: "7px 14px" }}>
-                        <span style={{ color: p.color }}>{p.icon}</span>
-                        <span style={{ fontSize: 13, fontWeight: 500, color: p.color }}>{p.label}</span>
-                      </div>
-                    ))}
+                    {PLATFORMS.map(p => {
+                      const on = activePlatforms.includes(p.id);
+                      return (
+                        <div key={p.id} onClick={() => setActivePlatforms(prev => on ? prev.filter(x => x !== p.id) : [...prev, p.id])}
+                          style={{ display: "flex", alignItems: "center", gap: 7, background: on ? p.bg : "var(--color-background-secondary)", border: `1px solid ${on ? p.color + "40" : "var(--color-border-tertiary)"}`, borderRadius: 8, padding: "7px 14px", cursor: "pointer", opacity: on ? 1 : 0.45, transition: "all .15s", userSelect: "none" }}>
+                          <span style={{ color: on ? p.color : "var(--color-text-tertiary)" }}>{p.icon}</span>
+                          <span style={{ fontSize: 13, fontWeight: 500, color: on ? p.color : "var(--color-text-tertiary)" }}>{p.label}</span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
                 <div>
@@ -302,7 +335,7 @@ export default function App() {
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-              <button className="run" onClick={runCheck} disabled={loading || !sites.length || !queries.length}>
+              <button className="run" onClick={runCheck} disabled={loading || (!sites.length && !brands.length) || !queries.length || !activePlatforms.length}>
                 {loading
                   ? <><div className="spin"/><span>{progress ? `${progress.platform}: ${progress.site} (${progress.count}/${progress.total})` : "Подключение…"}</span></>
                   : "▶ Запустить проверку"}
@@ -325,12 +358,17 @@ export default function App() {
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-              <div style={{ display: "grid", gridTemplateColumns: `repeat(${displayed.sites.length}, 1fr)`, gap: 12 }}>
-                {displayed.sites.map(site => {
-                  const { mentionRate, avgPos, avgFreq } = siteSummary(site, displayed.queries, displayed.data);
+              {(() => { const entities = [...(displayed.sites||[]), ...(displayed.brands||[])]; return (
+              <div style={{ display: "grid", gridTemplateColumns: `repeat(${entities.length}, 1fr)`, gap: 12 }}>
+                {entities.map(entity => {
+                  const isBrand = (displayed.brands||[]).includes(entity);
+                  const { mentionRate, avgPos, avgFreq } = siteSummary(entity, displayed.queries, displayed.data);
                   return (
-                    <div key={site} className="card" style={{ padding: "16px 20px" }}>
-                      <div style={{ fontWeight: 500, fontSize: 13, marginBottom: 12 }}>{site}</div>
+                    <div key={entity} className="card" style={{ padding: "16px 20px" }}>
+                      <div style={{ fontWeight: 500, fontSize: 13, marginBottom: 12, display: "flex", alignItems: "center", gap: 6 }}>
+                        <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 8, background: "var(--color-background-secondary)", color: "var(--color-text-tertiary)" }}>{isBrand ? "бренд" : "сайт"}</span>
+                        {entity}
+                      </div>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6, textAlign: "center" }}>
                         {[["Упомин.", mentionRate + "%", rateColor(mentionRate), true],
                           ["Ср. поз.", avgPos, "var(--color-text-info)", false],
@@ -346,8 +384,11 @@ export default function App() {
                   );
                 })}
               </div>
+              ); })()}
 
-              {displayed.queries.map(query => (
+              {displayed.queries.map(query => {
+                const entities = [...(displayed.sites||[]), ...(displayed.brands||[])];
+                return (
                 <div key={query} className="card" style={{ padding: 0, overflow: "hidden" }}>
                   <div style={{ padding: "13px 20px", borderBottom: "0.5px solid var(--color-border-tertiary)", fontWeight: 500, fontSize: 13 }}>
                     <span style={{ color: "var(--color-text-tertiary)", marginRight: 8 }}>›</span>{query}
@@ -355,7 +396,7 @@ export default function App() {
                   <table className="rt">
                     <thead>
                       <tr>
-                        <th>Сайт</th>
+                        <th>Объект</th>
                         {PLATFORMS.map(p => <th key={p.id} style={{ color: p.color }}>{p.icon} {p.label}</th>)}
                         <th>Упомин.</th>
                         <th>Ср. позиция</th>
@@ -363,25 +404,31 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {displayed.sites.map(site => {
-                        const cells = PLATFORMS.map(p => ({ p, r: displayed.data[site]?.[query]?.[p.id] }));
+                      {entities.map(entity => {
+                        const isBrand = (displayed.brands||[]).includes(entity);
+                        const cells = PLATFORMS.map(p => ({ p, r: displayed.data[entity]?.[query]?.[p.id] }));
                         const mCount = cells.filter(c => c.r?.mentioned).length;
                         const posArr = cells.map(c => c.r?.position).filter(Boolean);
                         const frqArr = cells.map(c => c.r?.freq).filter(f => f > 0);
-                        const key = site + "|" + query;
+                        const key = entity + "|" + query;
                         return [
                           <tr key={key} onClick={() => setExpanded(expanded === key ? null : key)}>
                             <td>
                               <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
                                 <span style={{ fontSize: 9, color: "var(--color-text-tertiary)", transition: "transform .15s", display: "inline-block", transform: expanded === key ? "rotate(90deg)" : "none" }}>▶</span>
-                                <span className="mono" style={{ fontWeight: 500 }}>{site}</span>
+                                <span style={{ fontSize: 10, padding: "1px 5px", borderRadius: 6, background: "var(--color-background-secondary)", color: "var(--color-text-tertiary)" }}>{isBrand ? "бренд" : "сайт"}</span>
+                                <span className="mono" style={{ fontWeight: 500 }}>{entity}</span>
                               </div>
                             </td>
                             {cells.map(({ p, r }) => (
                               <td key={p.id}>
-                                {r?.mentioned
-                                  ? <><span className="yes">✓ да</span>{r.position && <span className="pos">#{r.position}</span>}</>
-                                  : <span className="no">✗ нет</span>}
+                                {!r
+                                  ? <span style={{ color: "var(--color-text-tertiary)", fontSize: 11 }}>—</span>
+                                  : r.error
+                                    ? <span title={r.message} style={{ fontSize: 11, color: "var(--color-text-danger)", cursor: "help" }}>⚠ ошибка</span>
+                                    : r.mentioned
+                                      ? <><span className="yes">✓ да</span>{r.position && <span className="pos">#{r.position}</span>}</>
+                                      : <span className="no">✗ нет</span>}
                               </td>
                             ))}
                             <td><span style={{ fontWeight: 600, color: rateColor(Math.round(mCount / PLATFORMS.length * 100)) }}>{mCount}/{PLATFORMS.length}</span></td>
@@ -390,7 +437,7 @@ export default function App() {
                           </tr>,
                           expanded === key && (
                             <tr key={key + "_exp"} className="exp-row">
-                              <td colSpan={3 + PLATFORMS.length} style={{ padding: "14px 20px" }}>
+                              <td colSpan={4 + PLATFORMS.length} style={{ padding: "14px 20px" }}>
                                 {cells.filter(c => c.r?.mentioned && c.r?.snippet).length === 0
                                   ? <span style={{ fontSize: 12, color: "var(--color-text-tertiary)" }}>Нет упоминаний по этому запросу.</span>
                                   : cells.filter(c => c.r?.mentioned && c.r?.snippet).map(({ p, r }) => (
@@ -406,17 +453,40 @@ export default function App() {
                       })}
                     </tbody>
                   </table>
+                  {(() => {
+                    const aiResponses = PLATFORMS.map(p => {
+                      for (const entity of entities) {
+                        const r = displayed.data[entity]?.[query]?.[p.id];
+                        if (r?.aiResponse) return { p, aiResponse: r.aiResponse };
+                      }
+                      return null;
+                    }).filter(Boolean);
+                    return aiResponses.length > 0 && (
+                      <details className="ai-details" style={{ padding: "12px 20px", borderTop: "0.5px solid var(--color-border-tertiary)" }}>
+                        <summary>Полные ответы ИИ</summary>
+                        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                          {aiResponses.map(({ p, aiResponse }) => (
+                            <div key={p.id}>
+                              <div style={{ fontSize: 11, color: p.color, fontWeight: 500, marginBottom: 5 }}>{p.icon} {p.label}</div>
+                              <pre className="ai-resp">{aiResponse}</pre>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    );
+                  })()}
                 </div>
-              ))}
+              ); })}
 
               <div className="card">
                 <div style={{ fontSize: 11, letterSpacing: ".08em", textTransform: "uppercase", color: "var(--color-text-tertiary)", marginBottom: 14 }}>Сводка по платформам</div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 12 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4,1fr)", gap: 12 }}>
                   {PLATFORMS.map(p => {
+                    const allEntities = [...(displayed.sites||[]), ...(displayed.brands||[])];
                     let total = 0, men = 0, posArr = [], frqArr = [];
-                    for (const site of displayed.sites)
+                    for (const entity of allEntities)
                       for (const q of displayed.queries) {
-                        const r = displayed.data[site]?.[q]?.[p.id];
+                        const r = displayed.data[entity]?.[q]?.[p.id];
                         if (!r) continue;
                         total++;
                         if (r.mentioned) { men++; if (r.position) posArr.push(r.position); if (r.freq) frqArr.push(r.freq); }
@@ -483,18 +553,20 @@ export default function App() {
                         </button>
                       </div>
                     </div>
-                    <div style={{ display: "grid", gridTemplateColumns: `repeat(${h.sites.length}, 1fr)`, gap: 8 }}>
-                      {h.sites.map(site => {
-                        const { mentionRate } = siteSummary(site, h.queries, h.data);
+                    {(() => { const ents = [...(h.sites||[]), ...(h.brands||[])]; return (
+                    <div style={{ display: "grid", gridTemplateColumns: `repeat(${ents.length}, 1fr)`, gap: 8 }}>
+                      {ents.map(entity => {
+                        const { mentionRate } = siteSummary(entity, h.queries, h.data);
                         return (
-                          <div key={site} style={{ textAlign: "center" }}>
-                            <div style={{ fontSize: 11, color: "var(--color-text-secondary)", marginBottom: 3 }}>{site}</div>
+                          <div key={entity} style={{ textAlign: "center" }}>
+                            <div style={{ fontSize: 11, color: "var(--color-text-secondary)", marginBottom: 3 }}>{entity}</div>
                             <div style={{ fontSize: 22, fontWeight: 600, color: rateColor(mentionRate) }}>{mentionRate}%</div>
                             <div className="bar-wrap"><div className="bar-fill" style={{ width: mentionRate + "%", background: rateColor(mentionRate) }} /></div>
                           </div>
                         );
                       })}
                     </div>
+                    ); })()}
                   </div>
                 ))}
               </div>

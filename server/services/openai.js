@@ -7,11 +7,10 @@ function init(apiKey) {
 }
 
 async function chat(messages) {
-  const res = await client.chat.completions.create({
-    model: "gpt-4o-mini",
-    messages,
-    timeout: 30000,
-  });
+  const res = await client.chat.completions.create(
+    { model: "gpt-4o-mini", messages },
+    { timeout: 30000 }
+  );
   return res.choices[0].message.content.trim();
 }
 

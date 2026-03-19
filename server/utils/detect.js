@@ -12,14 +12,14 @@ async function detect(service, query, site) {
   ]);
 
   // Step 2: ask the same model if site is mentioned
-  const step2Prompt = `Here is an AI response text:\n"""\n${step1Response}\n"""\n\nIs the site or brand "${site}" mentioned in this text?\nReply with JSON only, no markdown fences:\n{"mentioned": true/false, "position": N or null, "snippet": "quote" or null}\n\n"position" is your best-effort estimate of the ordinal rank of this site/brand among all tools, services, or sources named in the text (1 = first mentioned). Return null if no clear ranking is discernible.`;
+  const step2Prompt = `Here is an AI response text:\n"""\n${step1Response}\n"""\n\nIs the site or brand "${site}" mentioned in this text? Check case-insensitively (e.g. "demis", "Demis", "DEMIS" all count as a match).\nReply with JSON only, no markdown fences:\n{"mentioned": true/false, "position": N or null, "snippet": "quote" or null}\n\n"position" is your best-effort estimate of the ordinal rank of this site/brand among all tools, services, or sources named in the text (1 = first mentioned). Return null if no clear ranking is discernible.`;
 
   const step2Response = await service.chat([
     { role: "user", content: step2Prompt },
   ]);
 
   const parsed = parseDetectionResponse(step2Response, site);
-  return { ...parsed, freq: null };
+  return { ...parsed, freq: null, aiResponse: step1Response };
 }
 
 function parseDetectionResponse(raw, site) {

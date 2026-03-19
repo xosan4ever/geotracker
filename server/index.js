@@ -4,6 +4,7 @@ const cors = require("cors");
 const openaiSvc = require("./services/openai");
 const perplexitySvc = require("./services/perplexity");
 const geminiSvc = require("./services/gemini");
+const yandexSvc = require("./services/yandex");
 const { detect } = require("./utils/detect");
 
 const app = express();
@@ -14,6 +15,7 @@ const PLATFORMS = [
   { id: "chatgpt",    label: "ChatGPT",    envKey: "OPENAI_KEY",      svc: openaiSvc },
   { id: "perplexity", label: "Perplexity", envKey: "PERPLEXITY_KEY",  svc: perplexitySvc },
   { id: "gemini",     label: "Gemini",     envKey: "GEMINI_KEY",      svc: geminiSvc },
+  { id: "yandex",     label: "YandexGPT",  envKey: "YANDEX_KEY",      svc: yandexSvc },
 ];
 
 const disabled = new Set();
@@ -33,10 +35,14 @@ function sseWrite(res, event, data) {
 }
 
 app.post("/api/check", async (req, res) => {
-  const { sites, queries } = req.body;
-  if (!Array.isArray(sites) || !Array.isArray(queries) || !sites.length || !queries.length) {
-    return res.status(400).send("sites and queries must be non-empty arrays");
+  const { sites = [], brands = [], queries, platforms: requestedPlatforms } = req.body;
+  if (!Array.isArray(sites) || !Array.isArray(brands) || !Array.isArray(queries) || (!sites.length && !brands.length) || !queries.length) {
+    return res.status(400).send("queries and at least one site or brand must be provided");
   }
+  const allEntities = [...sites, ...brands];
+  const activePlatforms = Array.isArray(requestedPlatforms) && requestedPlatforms.length
+    ? PLATFORMS.filter(p => requestedPlatforms.includes(p.id))
+    : PLATFORMS;
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache");
@@ -49,10 +55,10 @@ app.post("/api/check", async (req, res) => {
   }, 10 * 60 * 1000);
 
   try {
-    for (const platform of PLATFORMS) {
+    for (const platform of activePlatforms) {
       if (disabled.has(platform.id)) {
         for (const query of queries) {
-          for (const site of sites) {
+          for (const site of allEntities) {
             sseWrite(res, "error", {
               platform: platform.id, query, site,
               message: `${platform.label} API key not configured`,
@@ -63,7 +69,7 @@ app.post("/api/check", async (req, res) => {
       }
 
       for (const query of queries) {
-        for (const site of sites) {
+        for (const site of allEntities) {
           try {
             const result = await detect(platform.svc, query, site);
             if (result.snippet) {
