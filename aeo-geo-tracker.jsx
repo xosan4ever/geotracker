@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState } from "react";
 
 const PLATFORMS = [
   { id: "chatgpt",    label: "ChatGPT",    color: "#10a37f", bg: "rgba(16,163,127,0.08)",  icon: "✦" },
@@ -56,12 +56,11 @@ export default function App() {
   const [queryInput, setQueryInput] = useState("");
   const [results,    setResults]    = useState(null);
   const [loading,    setLoading]    = useState(false);
-  const [step,       setStep]       = useState(0);
   const [activeTab,  setActiveTab]  = useState("setup");
   const [expanded,   setExpanded]   = useState(null);
   const [history,    setHistory]    = useState([]);
   const [histIdx,    setHistIdx]    = useState(null);
-  const timer = useRef(null);
+  const [progress,   setProgress]   = useState(null);
 
   const displayed = histIdx !== null ? history[histIdx] : results;
 
@@ -76,54 +75,90 @@ export default function App() {
     setQueryInput("");
   };
 
-  const STEPS = ["Запрашиваем ChatGPT…", "Запрашиваем Perplexity…", "Запрашиваем Gemini…", "Анализируем ответы…", "Готово"];
+  const executeCheck = async (checkSites, checkQueries) => {
+    const resp = await fetch("/api/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sites: checkSites, queries: checkQueries }),
+    });
+    if (!resp.ok) {
+      const msg = await resp.text();
+      setLoading(false);
+      alert(`Ошибка сервера: ${msg}`);
+      return;
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let firstResult = true;
+    let count = 0;
+    const total = PLATFORMS.length * checkQueries.length * checkSites.length;
+    const accumulated = {};
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop();
+
+        let eventType = null;
+        for (const line of lines) {
+          if (line.startsWith("event:")) { eventType = line.slice(6).trim(); continue; }
+          if (line.startsWith("data:") && eventType) {
+            const payload = JSON.parse(line.slice(5).trim());
+
+            if (eventType === "result") {
+              const { platform, query, site, ...data } = payload;
+              if (!accumulated[site]) accumulated[site] = {};
+              if (!accumulated[site][query]) accumulated[site][query] = {};
+              accumulated[site][query][platform] = data;
+              setResults({ data: structuredClone(accumulated), ts: null, sites: checkSites, queries: checkQueries });
+              if (firstResult) { setActiveTab("results"); firstResult = false; }
+              count++;
+              setProgress({ count, total, platform, site, query });
+            }
+
+            if (eventType === "error") {
+              count++;
+              setProgress({ count, total,
+                platform: payload.platform,
+                site: payload.site ?? "—",
+                query: payload.query ?? "—" });
+              console.warn("Check error:", payload.message);
+            }
+
+            if (eventType === "done") {
+              const ts = new Date().toLocaleString("ru");
+              const snap = { data: structuredClone(accumulated), ts, sites: [...checkSites], queries: [...checkQueries] };
+              setResults(snap);
+              setHistory(h => [snap, ...h].slice(0, 10));
+              setLoading(false);
+            }
+
+            eventType = null;
+          }
+        }
+      }
+    } catch (err) {
+      setLoading(false);
+      alert("Соединение прервано. Показаны частичные результаты.");
+    }
+  };
 
   const runCheck = async () => {
     if (!sites.length || !queries.length) return;
-    setLoading(true); setStep(0); setResults(null); setHistIdx(null); setExpanded(null);
-    let s = 0;
-    timer.current = setInterval(() => { s++; setStep(s); if (s >= STEPS.length - 1) clearInterval(timer.current); }, 620);
-    await new Promise(r => setTimeout(r, 3300));
-    clearInterval(timer.current);
-    const data = {};
-    for (const site of sites) {
-      data[site] = {};
-      for (const q of queries) {
-        data[site][q] = {};
-        for (const p of PLATFORMS) data[site][q][p.id] = genResult(q, site, p.id);
-      }
-    }
-    const ts = new Date().toLocaleString("ru");
-    const snap = { data, ts, sites: [...sites], queries: [...queries] };
-    setResults(snap);
-    setHistory(h => [snap, ...h].slice(0, 10));
-    setLoading(false);
-    setActiveTab("results");
+    setLoading(true); setResults(null); setHistIdx(null); setExpanded(null); setProgress(null);
+    await executeCheck(sites, queries);
   };
 
   const rerunCheck = async (h) => {
     setSites([...h.sites]);
     setQueries([...h.queries]);
-    setActiveTab("setup");
-    setLoading(true); setStep(0); setResults(null); setHistIdx(null); setExpanded(null);
-    let s = 0;
-    timer.current = setInterval(() => { s++; setStep(s); if (s >= STEPS.length - 1) clearInterval(timer.current); }, 620);
-    await new Promise(r => setTimeout(r, 3300));
-    clearInterval(timer.current);
-    const data = {};
-    for (const site of h.sites) {
-      data[site] = {};
-      for (const q of h.queries) {
-        data[site][q] = {};
-        for (const p of PLATFORMS) data[site][q][p.id] = genResult(q + Date.now(), site, p.id);
-      }
-    }
-    const ts = new Date().toLocaleString("ru");
-    const snap = { data, ts, sites: [...h.sites], queries: [...h.queries] };
-    setResults(snap);
-    setHistory(prev => [snap, ...prev].slice(0, 10));
-    setLoading(false);
-    setActiveTab("results");
+    setLoading(true); setResults(null); setHistIdx(null); setExpanded(null); setProgress(null);
+    await executeCheck(h.sites, h.queries);
   };
 
   const css = `
@@ -268,9 +303,11 @@ export default function App() {
 
             <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
               <button className="run" onClick={runCheck} disabled={loading || !sites.length || !queries.length}>
-                {loading ? <><div className="spin"/><span>{STEPS[Math.min(step, STEPS.length-1)]}</span></> : "▶ Запустить проверку"}
+                {loading
+                  ? <><div className="spin"/><span>{progress ? `${progress.platform}: ${progress.site} (${progress.count}/${progress.total})` : "Подключение…"}</span></>
+                  : "▶ Запустить проверку"}
               </button>
-              {results && !loading && (
+              {results && !loading && results.ts && (
                 <span style={{ fontSize: 12, color: "var(--color-text-tertiary)" }}>
                   Обновлено: {results.ts} —{" "}
                   <span style={{ color: "var(--color-text-info)", cursor: "pointer" }} onClick={() => setActiveTab("results")}>смотреть результаты →</span>
